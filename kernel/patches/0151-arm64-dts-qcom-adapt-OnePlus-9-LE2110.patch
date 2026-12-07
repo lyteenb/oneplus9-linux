@@ -1,0 +1,152 @@
+From 7e71e79a07781ef7aa6fed7c0bfb885e433be64c Mon Sep 17 00:00:00 2001
+From: sim <sim@local>
+Date: Mon, 7 Dec 2026 20:03:05 +0800
+Subject: [PATCH] arm64: dts: qcom: adapt OnePlus 9 Pro DTS for OnePlus 9
+ (LE2110)
+
+Switch display panel to Samsung AMB655X (1080x2400), touchscreen to Samsung S6SY761/S6SY792 on i2c4@0x48 (GPIO 22/23/74, pm8350c_l3/l8), drop wireless charging RX GPIO (absent on LE2110), and disable Wi-Fi/BT/Modem/9-Pro cameras for safe RF-silent bring-up.
+---
+ .../dts/qcom/sm8350-oneplus-lemonadep.dts     | 59 ++++++++++++-------
+ 1 file changed, 39 insertions(+), 20 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8350-oneplus-lemonadep.dts b/arch/arm64/boot/dts/qcom/sm8350-oneplus-lemonadep.dts
+index ba7c93b..896b758 100644
+--- a/arch/arm64/boot/dts/qcom/sm8350-oneplus-lemonadep.dts
++++ b/arch/arm64/boot/dts/qcom/sm8350-oneplus-lemonadep.dts
+@@ -13,16 +13,16 @@
+ #include "sm8350-oneplus-common.dtsi"
+ 
+ / {
+-	compatible = "oneplus,lemonadep", "qcom,sm8350";
+-	model = "OnePlus 9 Pro";
++	compatible = "oneplus,lemonade", "qcom,sm8350";
++	model = "OnePlus 9";
+ 
+ 	/*
+ 	 * Stock ABL selects the SoC DTB by msm-id (no board-id here: a board-id
+ 	 * makes ABL treat this as a board DTB and look for a separate SoC DTB).
+ 	 */
+ 	qcom,msm-id = <0x19f 0x20001>;
+-	/* OnePlus ABL rejects DTBs without a matching project ("oplus dtsi not match"); 0x4d67 = 19815 */
+-	oplus,dtsi_no = <0x4d67 0x2085a>;
++	/* OnePlus 9 China LE2110 project 19825 = 0x4d71 */
++	oplus,dtsi_no = <0x4d71>;
+ 
+ 	/* Front camera analog supply: LDO fed from BOB, enabled by GPIO 97 */
+ 	vreg_cam_front_vana: regulator-cam-front-vana {
+@@ -420,26 +420,26 @@
+ };
+ 
+ &display_panel {
+-	compatible = "samsung,amb670yf01";
+-	vout-gpios = <&tlmm 25 GPIO_ACTIVE_HIGH>;
++	compatible = "samsung,amb655x";
+ 	status = "okay";
+ };
+ 
+ &i2c4 {
+-	touchscreen@4b {
+-		compatible = "syna,s3908";
+-		reg = <0x4b>;
++	clock-frequency = <100000>;
++	status = "okay";
++
++	touchscreen@48 {
++		compatible = "samsung,s6sy761";
++		reg = <0x48>;
+ 		interrupts-extended = <&tlmm 23 IRQ_TYPE_LEVEL_LOW>;
+ 		reset-gpios = <&tlmm 22 GPIO_ACTIVE_LOW>;
+ 
+-		/* downstream vdd_2v8 (l3c at 3.008 V) and the 1.8 V vddi */
+-		vdd-supply = <&pm8350c_l3>;
+-		avdd-supply = <&pm8350c_l8>;
++		/* LE2110 vendor DT: vdd_2v8 = pm8350c_l3, vcc_1v8 = pm8350c_l8 */
++		avdd-supply = <&pm8350c_l3>;
++		vdd-supply = <&pm8350c_l8>;
+ 
+-		/* GPIO 31 and 197 switch the 2.8 V and 1.8 V rails to the panel IC */
+ 		pinctrl-0 = <&tp_rst_active>, <&tp_irq_active>, <&tp_enable_2v8>;
+-		pinctrl-1 = <&tp_rst_suspend>, <&tp_irq_suspend>;
+-		pinctrl-names = "default", "sleep";
++		pinctrl-names = "default";
+ 	};
+ };
+ 
+@@ -450,7 +450,8 @@
+ &camss {
+ 	vdda-phy-supply = <&pm8350_l5>;
+ 	vdda-pll-supply = <&pm8350_l6>;
+-	status = "okay";
++	/* Disabled for initial OnePlus 9 bring-up (9 Pro uses IMX789/OV08A10) */
++	status = "disabled";
+ 
+ 	ports {
+ 		/* Main camera on CSIPHY1, C-PHY */
+@@ -781,6 +782,7 @@
+  * common 1080x2412 framebuffer and only vote the display rail.
+  */
+ &framebuffer {
++	height = <2400>;
+ 	/*
+ 	 * BRING-UP: keep the display rail at the level the ABL splash needs;
+ 	 * once rpmhpd reaches sync_state, an unleveled vote lets MMCX drop and
+@@ -810,7 +812,8 @@
+ &mpss {
+ 	pinctrl-0 = <&rf_cable_ant0_active>;
+ 	pinctrl-names = "default";
+-	status = "okay";
++	/* Kept disabled to maintain airplane mode / RF silence */
++	status = "disabled";
+ };
+ 
+ &rxmacro {
+@@ -904,7 +907,6 @@
+ 	oplus,fuel-gauge = <&bq27541>;
+ 	oplus,otg-boost-gpios = <&tlmm 8 GPIO_ACTIVE_HIGH>;
+ 	oplus,otg-wrx-en-gpios = <&pm8350c_gpios 6 GPIO_ACTIVE_HIGH>;
+-	oplus,wireless-rx-en-gpios = <&pm8350c_gpios 2 GPIO_ACTIVE_LOW>;
+ 	pinctrl-0 = <&otg_boost_default>, <&otg_wrx_en_default>;
+ 	pinctrl-names = "default";
+ };
+@@ -1100,10 +1102,10 @@
+ 	};
+ 
+ 	tp_enable_2v8: tp-2v8-enable-state {
+-		pins = "gpio31", "gpio197";
++		pins = "gpio74";
+ 		function = "gpio";
+ 		drive-strength = <8>;
+-		bias-pull-up;
++		bias-disable;
+ 		output-high;
+ 	};
+ 
+@@ -1134,8 +1136,25 @@
+ };
+ 
+ /* Set by BT_ADDR in kernel/build.sh; without it the adapter stays unconfigured */
++&tp_rst_active {
++	/delete-property/ bias-pull-up;
++	bias-disable;
++	output-high;
++};
++
++&tp_irq_active {
++	/delete-property/ bias-disable;
++	bias-pull-up;
++};
++
++/* Keep Wi-Fi and Bluetooth disabled for airplane mode / RF silence */
++&pcie0 {
++	status = "disabled";
++};
++
+ &bluetooth {
+ 	local-bd-address = [00 00 00 00 00 00];
++	status = "disabled";
+ };
+ 
+ /* Rear flash: two channels driven together, as the stock camera does */
+-- 
+2.54.0.windows.1
+

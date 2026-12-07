@@ -1,0 +1,102 @@
+name: Kernel build (OnePlus 9 LE2110)
+
+on:
+  push:
+    branches: ['build']
+  workflow_dispatch:
+
+concurrency:
+  group: kernel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross toolchain and ccache
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross ccache bc bison flex \
+            libssl-dev libelf-dev cpio kmod python3 bzip2 zstd
+
+      - name: Cache static busybox
+        id: cache-busybox
+        uses: actions/cache@v4
+        with:
+          path: work/busybox
+          key: busybox-arm64-1.37.0-${{ hashFiles('initramfs/busybox.sh') }}
+
+      - name: Build initramfs
+        run: |
+          mkdir -p work
+          if [ ! -x work/busybox ]; then
+            initramfs/busybox.sh work/busybox
+          fi
+          initramfs/build.sh work/busybox work/initramfs.gz
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: op9-ccache-v7.3-${{ hashFiles('kernel/op9.config') }}-${{ github.sha }}
+          restore-keys: |
+            op9-ccache-v7.3-${{ hashFiles('kernel/op9.config') }}-
+            op9-ccache-v7.3-
+
+      - name: Fetch Linux v7.3
+        run: git clone -q --depth 1 --branch v7.3 https://github.com/torvalds/linux.git work/linux
+
+      - name: Apply patches and build DTB, Image, and modules
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/../.ccache_unused
+        run: |
+          unset CCACHE_DIR
+          ccache --max-size=2G
+          ccache --zero-stats
+          sed -i 's/^CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=y/CONFIG_DEBUG_INFO_NONE=y/' kernel/op9.config
+          if ! CC="ccache aarch64-linux-gnu-gcc" JOBS=$(($(nproc) + 1)) kernel/build.sh work > build.log 2>&1; then
+            grep -E 'error:|Error [0-9]|Patch failed|does not apply' build.log | head -60
+            tail -60 build.log
+            exit 1
+          fi
+          ccache --show-stats
+          echo "Applied $(git -C work/linux rev-list --count v7.3..HEAD) patches"
+          grep -E 'warning:' build.log | sort -u | head -40 || true
+          ls -lh work/build/arch/arm64/boot/Image work/build/op9-builtin.dtb
+
+      - name: Build static helper tools
+        run: |
+          mkdir -p out/bin
+          aarch64-linux-gnu-gcc -static -O2 -o out/bin/op9-slot tools/op9-slot.c
+          aarch64-linux-gnu-gcc -static -O2 -o out/bin/touchboost tools/touchboost.c
+          aarch64-linux-gnu-gcc -static -O2 -o out/bin/alert-slider tools/alert-slider.c
+
+      - name: Package artifacts
+        run: |
+          krel=$(cat work/build/include/config/kernel.release)
+          cp work/build/arch/arm64/boot/Image out/Image
+          cp work/build/op9-builtin.dtb out/op9-builtin.dtb
+          tar -C work/modroot -cf - lib | zstd -T0 -6 -q -o "out/modules-$krel.tar.zst"
+          cp work/initramfs.gz scripts/mkboot.sh scripts/op9-boot-image.sh out/
+          echo "$krel" > out/KERNEL_RELEASE
+          (cd out && sha256sum Image op9-builtin.dtb initramfs.gz "modules-$krel.tar.zst" > SHA256SUMS)
+          ls -lh out out/bin
+
+      - name: Upload kernel and tools artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: op9-kernel
+          path: out
+          retention-days: 14
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 7

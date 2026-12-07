@@ -12,7 +12,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -67,6 +67,7 @@ jobs:
           echo "Applied $(git -C work/linux rev-list --count v7.3..HEAD) patches"
           grep -E 'warning:' build.log | sort -u | head -40 || true
           ls -lh work/build/arch/arm64/boot/Image work/build/op9-builtin.dtb
+          find work/modroot -name "*amb655x*" -o -name "*s6sy761*" -o -name "msm.ko*"
 
       - name: Build static helper tools
         run: |

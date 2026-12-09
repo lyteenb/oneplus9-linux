@@ -121,7 +121,7 @@ index ba7c93b..896b758 100644
  		output-high;
  	};
  
-@@ -1134,8 +1136,29 @@
+@@ -1134,8 +1136,33 @@
  };
  
  /* Set by BT_ADDR in kernel/build.sh; without it the adapter stays unconfigured */
@@ -138,6 +138,10 @@ index ba7c93b..896b758 100644
 +
 +/* Keep Wi-Fi and Bluetooth disabled for airplane mode / RF silence */
 +&pcie0 {
++	status = "disabled";
++};
++
++&uart2 {
 +	status = "disabled";
 +};
 +

@@ -34,7 +34,7 @@ index ba7c93b..896b758 100644
  
  	/* Front camera analog supply: LDO fed from BOB, enabled by GPIO 97 */
  	vreg_cam_front_vana: regulator-cam-front-vana {
-@@ -420,26 +420,26 @@
+@@ -420,26 +420,28 @@
  };
  
  &display_panel {
@@ -56,6 +56,8 @@ index ba7c93b..896b758 100644
 +		reg = <0x48>;
  		interrupts-extended = <&tlmm 23 IRQ_TYPE_LEVEL_LOW>;
  		reset-gpios = <&tlmm 22 GPIO_ACTIVE_LOW>;
++		touchscreen-size-x = <1080>;
++		touchscreen-size-y = <2400>;
  
 -		/* downstream vdd_2v8 (l3c at 3.008 V) and the 1.8 V vddi */
 -		vdd-supply = <&pm8350c_l3>;
@@ -72,7 +74,7 @@ index ba7c93b..896b758 100644
  	};
  };
  
-@@ -450,7 +450,8 @@
+@@ -450,7 +452,8 @@
  &camss {
  	vdda-phy-supply = <&pm8350_l5>;
  	vdda-pll-supply = <&pm8350_l6>;
@@ -82,7 +84,7 @@ index ba7c93b..896b758 100644
  
  	ports {
  		/* Main camera on CSIPHY1, C-PHY */
-@@ -781,6 +782,7 @@
+@@ -781,6 +784,7 @@
   * common 1080x2412 framebuffer and only vote the display rail.
   */
  &framebuffer {
@@ -90,7 +92,7 @@ index ba7c93b..896b758 100644
  	/*
  	 * BRING-UP: keep the display rail at the level the ABL splash needs;
  	 * once rpmhpd reaches sync_state, an unleveled vote lets MMCX drop and
-@@ -810,7 +812,8 @@
+@@ -810,7 +814,8 @@
  &mpss {
  	pinctrl-0 = <&rf_cable_ant0_active>;
  	pinctrl-names = "default";
@@ -100,7 +102,7 @@ index ba7c93b..896b758 100644
  };
  
  &rxmacro {
-@@ -904,7 +907,6 @@
+@@ -904,7 +909,6 @@
  	oplus,fuel-gauge = <&bq27541>;
  	oplus,otg-boost-gpios = <&tlmm 8 GPIO_ACTIVE_HIGH>;
  	oplus,otg-wrx-en-gpios = <&pm8350c_gpios 6 GPIO_ACTIVE_HIGH>;
@@ -108,7 +110,7 @@ index ba7c93b..896b758 100644
  	pinctrl-0 = <&otg_boost_default>, <&otg_wrx_en_default>;
  	pinctrl-names = "default";
  };
-@@ -1100,10 +1102,10 @@
+@@ -1100,10 +1104,10 @@
  	};
  
  	tp_enable_2v8: tp-2v8-enable-state {
@@ -121,7 +123,7 @@ index ba7c93b..896b758 100644
  		output-high;
  	};
  
-@@ -1134,8 +1136,33 @@
+@@ -1134,8 +1138,41 @@
  };
  
  /* Set by BT_ADDR in kernel/build.sh; without it the adapter stays unconfigured */
@@ -134,6 +136,14 @@ index ba7c93b..896b758 100644
 +&tp_irq_active {
 +	/delete-property/ bias-disable;
 +	bias-pull-up;
++};
++
++/*
++ * Align mainline console-ramoops (0x40000) to Android's 0xe9840000..0xe9880000
++ * zone (stock OPLUS adds 7x 0x8000 zones = 0x38000 bytes before console).
++ */
++&ramoops {
++	reg = <0 0xe9700000 0 0x580000>;
 +};
 +
 +/* Keep Wi-Fi and Bluetooth disabled for airplane mode / RF silence */

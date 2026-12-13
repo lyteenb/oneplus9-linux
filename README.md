@@ -1,3 +1,19 @@
+# Mainline Linux 7.3 Bring-Up on OnePlus 9 (`lemonade` / `LE2110`)
+
+> **Notice & Credits**: This repository is a **OnePlus 9 (`LE2110`, China variant, SM8350 / `lemonade`)** mainline Linux 7.3 bring-up and hardware verification repository, based on **[LuCiLuna/oneplus9pro-arch](https://github.com/LuCiLuna/oneplus9pro-arch)** (with OnePlus 9 touchscreen pinout reference from **[zauceee/oneplus9-arch](https://github.com/zauceee/oneplus9-arch)**). License remains **`GPL-2.0-only`** (`LICENSE`).
+>
+> For ongoing clean upstream-style device integration targeting Denial Mobile, see **[lyteenb/linux-perpetua](https://github.com/lyteenb/linux-perpetua)** (fork of **[denialwm/linux-perpetua](https://github.com/denialwm/linux-perpetua)**).
+
+### Key Changes & Real-Hardware Verification (`LE2110`, `Linux 7.3.0-op9+`)
+
+- **Display (`0150`)**: Added Linux v7.3 native `drivers/gpu/drm/panel/panel-samsung-amb655x.c` (1080×2400 60/120 Hz Command Mode, dual DSC 1.2 `540×30 ×2`, 12-bit DCS `0x51` backlight `0..2047`) — verified live with `msm` DPU + Adreno 660 GPU (GMU v3.1.8).
+- **Board DTS (`0151`)**: Adapted `LE2110` hardware (`samsung,amb655x`, Samsung S6SY792 via `samsung,s6sy761` on `i2c4@0x48` GPIO 22/23/74 `1080×2400`, aligned `ramoops` `0x580000`, disabled XPU-locked `uart2`, dropped absent wireless-charging RX GPIO).
+- **USB Bring-Up**: Built `CONFIG_PHY_QCOM_QMP_COMBO=y` (`TYPEC=y`, `DRM_AUX_BRIDGE=y`) in-kernel so minimal `initramfs` brings up USB NCM (`172.16.42.1:23`) and ACM serial (`ttyGS0`) immediately via zero-write `fastboot boot`.
+- **Verified Peripherals**: 8 CPUs, 8 GB RAM, UFS (`sda..sdf`), AMB655X display + backlight, Adreno 660 (`renderD128`), S6SY792 touch (`devid=0x3792`), AW8697 haptics, OnePlus Alert Slider, `gpio-keys`, BQ28Z610 battery gauge.
+- **No Proprietary Files**: This repository contains **zero** proprietary firmware binaries, partition backups, or device-specific keys/MACs. Extract firmware from your own device.
+
+---
+
 # Arch Linux ARM on the OnePlus 9 Pro
 
 [![Kernel build](https://github.com/LuCiLuna/oneplus9pro-arch/actions/workflows/kernel.yml/badge.svg)](https://github.com/LuCiLuna/oneplus9pro-arch/actions/workflows/kernel.yml)

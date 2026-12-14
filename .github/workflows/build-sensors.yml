@@ -1,0 +1,84 @@
+name: Build aarch64 sensor daemons (steinerd + hexagonrpcd)
+
+on:
+  push:
+    branches:
+      - rootfs/sensors
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install cross-build toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends             gcc-aarch64-linux-gnu g++-aarch64-linux-gnu binutils-aarch64-linux-gnu             meson ninja-build pkg-config git curl ca-certificates xz-utils
+
+      - name: Install Rust aarch64 target
+        run: |
+          rustup target add aarch64-unknown-linux-gnu
+
+      - name: Clone phonewave and hexagonrpc
+        run: |
+          git clone --depth 1 https://github.com/denialwm/phonewave.git /tmp/phonewave
+          git clone --depth 1 https://github.com/linux-msm/hexagonrpc.git /tmp/hexagonrpc
+
+      - name: Build steinerd + steinerctl (aarch64)
+        run: |
+          cd /tmp/phonewave/services/sensors/steinerd
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+          export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
+          cargo build --release --target aarch64-unknown-linux-gnu
+          file target/aarch64-unknown-linux-gnu/release/steinerd
+          file target/aarch64-unknown-linux-gnu/release/steinerctl
+
+      - name: Build hexagonrpcd with Phonewave patches (aarch64)
+        run: |
+          cd /tmp/hexagonrpc
+          git config user.name builder
+          git config user.email builder@local
+          for p in /tmp/phonewave/services/sensors/hexagonrpcd/00*.patch; do
+            echo "Applying $(basename "$p")"
+            git apply "$p" || echo "WARN: skipped $(basename "$p")"
+          done
+          cat > /tmp/aarch64-cross.ini <<'EOF'
+          [binaries]
+          c = 'aarch64-linux-gnu-gcc'
+          ar = 'aarch64-linux-gnu-ar'
+          strip = 'aarch64-linux-gnu-strip'
+          [host_machine]
+          system = 'linux'
+          cpu_family = 'aarch64'
+          cpu = 'aarch64'
+          endian = 'little'
+          EOF
+          meson setup build --cross-file /tmp/aarch64-cross.ini --prefix=/usr --buildtype=release -Dtests=false ||             meson setup build --cross-file /tmp/aarch64-cross.ini --prefix=/usr --buildtype=release
+          ninja -C build
+          ls -la build/
+          find build -maxdepth 3 -type f -executable
+
+      - name: Package sensors-daemons-aarch64.tar.gz
+        run: |
+          STAGE=/tmp/stage
+          mkdir -p "$STAGE/usr/bin"                    "$STAGE/usr/share/dbus-1/system.d"                    "$STAGE/usr/share/dbus-1/system-services"                    "$STAGE/usr/lib/systemd/system"
+          cp /tmp/phonewave/services/sensors/steinerd/target/aarch64-unknown-linux-gnu/release/steinerd "$STAGE/usr/bin/"
+          cp /tmp/phonewave/services/sensors/steinerd/target/aarch64-unknown-linux-gnu/release/steinerctl "$STAGE/usr/bin/"
+          cp /tmp/phonewave/services/sensors/steinerd/packaging/org.steinerd.conf "$STAGE/usr/share/dbus-1/system.d/"
+          cp /tmp/phonewave/services/sensors/steinerd/packaging/org.steinerd.service "$STAGE/usr/share/dbus-1/system-services/"
+          cp /tmp/phonewave/services/sensors/steinerd/packaging/steinerd.service "$STAGE/usr/lib/systemd/system/"
+          # Install hexagonrpcd + shared libs if any
+          DESTDIR="$STAGE" ninja -C /tmp/hexagonrpc/build install
+          aarch64-linux-gnu-strip "$STAGE/usr/bin/steinerd" "$STAGE/usr/bin/steinerctl" || true
+          find "$STAGE" -maxdepth 4 -ls
+          tar -czf /tmp/sensors-daemons-aarch64.tar.gz -C "$STAGE" .
+          sha256sum /tmp/sensors-daemons-aarch64.tar.gz > /tmp/sensors-daemons-aarch64.sha256
+          ls -lh /tmp/sensors-daemons-aarch64.tar.gz
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sensors-daemons-aarch64
+          path: |
+            /tmp/sensors-daemons-aarch64.tar.gz
+            /tmp/sensors-daemons-aarch64.sha256

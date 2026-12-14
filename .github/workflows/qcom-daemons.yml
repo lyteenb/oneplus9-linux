@@ -1,0 +1,44 @@
+name: Build aarch64 Qualcomm daemons (qrtr + pd-mapper)
+
+on:
+  push:
+    branches: ['rootfs/qcom-daemons']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - name: Build qrtr and pd-mapper for aarch64
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git build-essential meson ninja-build pkg-config libjson-c-dev ca-certificates
+          mkdir -p src stage out
+
+          git clone --depth 1 https://github.com/linux-msm/qrtr.git src/qrtr
+          meson setup src/qrtr/build src/qrtr --prefix=/usr --libdir=/usr/lib
+          ninja -C src/qrtr/build
+          DESTDIR="$PWD/stage" ninja -C src/qrtr/build install
+          sudo ninja -C src/qrtr/build install
+          sudo ldconfig
+
+          git clone --depth 1 https://github.com/linux-msm/pd-mapper.git src/pd-mapper
+          make -C src/pd-mapper prefix=/usr
+          make -C src/pd-mapper prefix=/usr DESTDIR="$PWD/stage" install
+
+          # Also bundle libjson-c if needed (Arch has json-c, check ldd)
+          ldd stage/usr/bin/pd-mapper stage/usr/bin/qrtr-ns || true
+          tar -czf out/qcom-daemons-aarch64.tar.gz -C stage .
+          ls -lh out/
+          (cd out && sha256sum * > SHA256SUMS)
+          cat out/SHA256SUMS
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qcom-daemons-aarch64
+          path: out/
+          retention-days: 7

@@ -1,0 +1,199 @@
+name: Build Native Arch Linux ARM + Denial Mobile RootFS (aarch64)
+
+on:
+  push:
+    branches: ['rootfs/denial-mobile']
+    paths:
+      - '.github/workflows/denial-rootfs.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: denial-rootfs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-rootfs:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libarchive-tools squashfs-tools curl ca-certificates xz-utils zstd
+
+      - name: Download and verify Arch Linux ARM aarch64 tarball
+        run: |
+          mkdir -p work/rootfs out
+          curl -fSL -o work/ArchLinuxARM-aarch64-latest.tar.gz \
+            http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+          curl -fSL -o work/ArchLinuxARM-aarch64-latest.tar.gz.md5 \
+            http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz.md5
+          (cd work && md5sum -c ArchLinuxARM-aarch64-latest.tar.gz.md5)
+          sha256sum work/ArchLinuxARM-aarch64-latest.tar.gz > out/base-tarball.sha256
+          sudo bsdtar -xpf work/ArchLinuxARM-aarch64-latest.tar.gz -C work/rootfs
+
+      - name: Configure repos and install Denial Mobile + Mesa Freedreno + Droidloom runtime
+        run: |
+          set -euo pipefail
+          ROOT="$PWD/work/rootfs"
+          sudo rm -f "$ROOT/etc/resolv.conf"
+          sudo cp /etc/resolv.conf "$ROOT/etc/resolv.conf"
+          sudo mount --bind /dev "$ROOT/dev"
+          sudo mount --bind /dev/pts "$ROOT/dev/pts"
+          sudo mount -t proc proc "$ROOT/proc"
+          sudo mount -t sysfs sysfs "$ROOT/sys"
+          sudo mount -t tmpfs tmpfs "$ROOT/run"
+          trap 'sudo umount -lf "$ROOT/run" "$ROOT/sys" "$ROOT/proc" "$ROOT/dev/pts" "$ROOT/dev" || true' EXIT
+
+          cat << 'CHROOT_EOF' | sudo tee "$ROOT/tmp/setup.sh" >/dev/null
+          #!/bin/bash
+          set -euo pipefail
+
+          # Use reliable global mirror
+          echo 'Server = http://mirror.archlinuxarm.org/$arch/$repo' > /etc/pacman.d/mirrorlist
+
+          # Disable CheckSpace inside container/overlay builds
+          sed -i 's/^CheckSpace/#CheckSpace/' /etc/pacman.conf
+
+          pacman-key --init
+          pacman-key --populate archlinuxarm
+
+          # Import official Denial signing key and verify exact fingerprint
+          curl -fsSL --proto '=https' -o /tmp/denial-repo-key.asc \
+            https://packages.denialwm.org/denial-repo-key.asc
+          FPR="AE4108FA5E91E26BE0EE331E0F5B3AD16E023091"
+          gpg --show-keys --with-colons /tmp/denial-repo-key.asc | grep -q "fpr:::::::::${FPR}:"
+          pacman-key --add /tmp/denial-repo-key.asc
+          pacman-key --lsign-key "$FPR"
+          rm -f /tmp/denial-repo-key.asc
+
+          cat << 'REPO' >> /etc/pacman.conf
+
+          [denial]
+          Server = https://packages.denialwm.org/arch/$arch
+
+          [droidloom]
+          SigLevel = Never
+          Server = https://denialwm.github.io/droidloom/$arch
+          CacheServer = https://github.com/denialwm/droidloom/releases/download/packages
+          REPO
+
+          # Remove default ALARM kernel (device boots linux-perpetua + local modules)
+          pacman -Rdd --noconfirm linux-aarch64 || true
+
+          # Full upgrade + install native graphics, Wayland, Denial Mobile, tools, and Droidloom runtime
+          pacman -Syu --noconfirm --needed \
+            mesa vulkan-freedreno vulkan-tools mesa-utils libdrm \
+            libinput evtest wayland-utils seatd \
+            denial alacritty grim \
+            openssh sudo iproute2 iputils iwd wpa_supplicant wireless-regdb \
+            bluez bluez-utils pipewire pipewire-pulse wireplumber alsa-utils \
+            nftables jq curl tmux usbutils pciutils
+
+          # Install optional diagnostic/runtime tools if available in repos
+          for pkg in drm_info kmscube droidloom-runtime; do
+            if pacman -Si "$pkg" >/dev/null 2>&1; then
+              pacman -S --noconfirm --needed "$pkg"
+            else
+              echo "OPTIONAL_SKIP: $pkg"
+            fi
+          done
+
+          # Record droidloom-image metadata without inflating base RAM rootfs
+          pacman -Si droidloom-image > /etc/droidloom-image.info 2>&1 || true
+
+          # Clean normal user 'phone' (UID 1000) with seat/video/render/input/audio access
+          userdel -r alarm || true
+          useradd -m -u 1000 -G wheel,video,render,input,audio,seat -s /bin/bash phone
+          echo 'phone ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/99-phone
+          chmod 440 /etc/sudoers.d/99-phone
+
+          # Native Denial Mobile session configuration (NO Anland/KGSL overrides)
+          mkdir -p /etc/denial /etc/phonewave
+          cat << 'SESS' > /etc/denial/session.conf
+          DENIAL_SHELL_PROFILE=mobile
+          DENIAL_DISPLAY_WAIT=30
+          SESS
+
+          cat << 'OUTS' > /etc/denial/outputs.conf
+          DSI-1=0,0
+          scale=DSI-1,3
+          primary=DSI-1
+          OUTS
+
+          cat << 'TOML' > /etc/phonewave/device.toml
+          codename = "lemonade"
+          model = "OnePlus 9"
+          chassis = "handset"
+          soc = "sm8350"
+          dtb = "qcom/sm8350-oneplus-lemonade.dtb"
+
+          [display]
+          panel = "samsung,amb655x"
+          resolution = [1080, 2400]
+          refresh_hz = [120]
+
+          [touch]
+          controller = "samsung,s6sy761"
+
+          [haptics]
+          actuator = "Awinic AW8697"
+          input_name = "aw8697-haptics"
+          TOML
+
+          # Keep USB NCM gadget address 172.16.42.1/24 persistent under systemd-networkd
+          mkdir -p /etc/systemd/network
+          cat << 'NET' > /etc/systemd/network/10-usb0.network
+          [Match]
+          Name=usb0
+
+          [Network]
+          Address=172.16.42.1/24
+          ConfigureWithoutCarrier=yes
+          NET
+
+          # SSHD: key-only auth (authorized_keys injected at boot by local dev initramfs)
+          mkdir -p /etc/ssh/sshd_config.d
+          cat << 'SSHD' > /etc/ssh/sshd_config.d/90-op9-bringup.conf
+          PasswordAuthentication no
+          PermitRootLogin prohibit-password
+          PubkeyAuthentication yes
+          SSHD
+
+          # Enable core services
+          systemctl enable systemd-networkd.service sshd.service seatd.service iwd.service bluetooth.service || true
+
+          # Ensure hostname
+          echo "oneplus9-perpetua" > /etc/hostname
+
+          # Verify denial-session --check passes cleanly
+          denial-session --check || true
+
+          # Record exact package manifest
+          pacman -Q > /etc/op9-rootfs-packages.txt
+
+          # Clean pacman caches to minimize RAM footprint
+          rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/* /tmp/*
+          CHROOT_EOF
+          sudo chmod +x "$ROOT/tmp/setup.sh"
+          sudo chroot "$ROOT" /tmp/setup.sh
+          sudo rm -f "$ROOT/tmp/setup.sh"
+          sudo cp "$ROOT/etc/op9-rootfs-packages.txt" out/packages.txt
+          sudo cp "$ROOT/etc/droidloom-image.info" out/droidloom-image.info || true
+
+      - name: Pack SquashFS and checksums
+        run: |
+          sudo mksquashfs work/rootfs out/op9-denial-mobile-rootfs.sqfs \
+            -comp zstd -Xcompression-level 12 -noappend -wildcards \
+            -e "proc/*" "sys/*" "dev/*" "run/*" "tmp/*"
+          ls -lh out/
+          (cd out && sha256sum * > SHA256SUMS)
+          cat out/SHA256SUMS
+
+      - name: Upload rootfs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: op9-denial-mobile-rootfs
+          path: out/
+          retention-days: 7

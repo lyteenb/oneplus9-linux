@@ -1,0 +1,40 @@
+name: Publish Denial Mobile RootFS to GitHub Release CDN
+
+on:
+  push:
+    branches: ['rootfs/denial-mobile']
+    paths:
+      - '.github/workflows/publish-rootfs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download existing rootfs artifact from run 49268015073
+        uses: actions/download-artifact@v4
+        with:
+          name: op9-denial-mobile-rootfs
+          run-id: 49268015073
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: out
+
+      - name: Publish to GitHub Release rootfs-denial-latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ls -lh out/
+          gh release delete rootfs-denial-latest --yes --cleanup-tag || true
+          gh release create rootfs-denial-latest \
+            out/op9-denial-mobile-rootfs.sqfs \
+            out/SHA256SUMS \
+            out/packages.txt \
+            out/droidloom-image.info \
+            --title "Denial Mobile Native Arch ARM64 RootFS (bringup)" \
+            --notes "Clean upstream Arch Linux ARM + Mesa Freedreno/Turnip + official Denial Mobile SquashFS (no proprietary firmware/keys)." \
+            --prerelease

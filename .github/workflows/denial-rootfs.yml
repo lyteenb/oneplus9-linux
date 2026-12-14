@@ -92,7 +92,7 @@ jobs:
             nftables jq curl tmux usbutils pciutils
 
           # Install optional diagnostic/runtime tools if available in repos
-          for pkg in drm_info kmscube droidloom-runtime; do
+          for pkg in drm_info kmscube; do
             if pacman -Si "$pkg" >/dev/null 2>&1; then
               pacman -S --noconfirm --needed "$pkg"
             else
@@ -174,7 +174,7 @@ jobs:
           pacman -Q > /etc/op9-rootfs-packages.txt
 
           # Clean pacman caches to minimize RAM footprint
-          rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/* /tmp/*
+          rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/* /tmp/* /usr/share/doc/* /usr/share/man/* /usr/share/info/* /usr/include/*
           CHROOT_EOF
           sudo chmod +x "$ROOT/tmp/setup.sh"
           sudo chroot "$ROOT" /tmp/setup.sh
@@ -185,7 +185,7 @@ jobs:
       - name: Pack SquashFS and checksums
         run: |
           sudo mksquashfs work/rootfs out/op9-denial-mobile-rootfs.sqfs \
-            -comp zstd -Xcompression-level 12 -noappend -wildcards \
+            -comp zstd -Xcompression-level 16 -b 262144 -noappend -wildcards \
             -e "proc/*" "sys/*" "dev/*" "run/*" "tmp/*"
           ls -lh out/
           (cd out && sha256sum * > SHA256SUMS)
